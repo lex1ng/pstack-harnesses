@@ -36,19 +36,23 @@ codex plugin marketplace remove pstack-harnesses
 
 在 Codex 中显式调用：`$poteto-mode`、`$interrogate`、`$setup-pstack` 等。
 
-### 2. Antigravity（原生插件目录）
+### 2. Antigravity（零 clone、官方 CLI 直连）
 
 [`dist/antigravity/pstack`](./dist/antigravity/pstack) 是通过 `agy plugin validate --strict` 的标准 Antigravity 原生插件（60 skills + 2 native agents：`poteto-agent` / `comment-sicko`，`0 rules · 0 hooks`）：
 
 ```bash
-# 远程直接校验（无需 clone）
+# 直接从 GitHub 远端安装（零 clone、零脚本）
+agy plugin install https://github.com/lex1ng/pstack-harnesses/tree/main/dist/antigravity/pstack
+
+# 后续更新到线上最新版
+agy plugin uninstall pstack
+agy plugin install https://github.com/lex1ng/pstack-harnesses/tree/main/dist/antigravity/pstack
+
+# 卸载（零残留）
+agy plugin uninstall pstack
+
+# 仅远程校验（不安装）
 agy plugin validate https://github.com/lex1ng/pstack-harnesses/tree/main/dist/antigravity/pstack --strict
-
-# 方式 A：clone 后直接用官方命令安装
-git clone https://github.com/lex1ng/pstack-harnesses
-agy plugin install ./pstack-harnesses/dist/antigravity/pstack
-
-# 方式 B：clone 后用单条软链热更新（见下方“二、本机一键安装”）
 ```
 
 在 Antigravity 中显式调用：`/poteto-mode`、`/pstack-swarm`、`/interrogate`、`/setup-pstack` 等。

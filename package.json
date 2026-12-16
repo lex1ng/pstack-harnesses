@@ -1,0 +1,21 @@
+{
+  "name": "pstack-harnesses",
+  "private": true,
+  "type": "module",
+  "description": "Standalone sidecar native harness builder & sync manager for official cursor/plugins pstack (Antigravity, Codex, Claude Code).",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/build.mjs --check",
+    "sync": "node scripts/sync.mjs",
+    "sync:fast": "node scripts/sync.mjs --skip-claude",
+    "sync:no-pull": "node scripts/sync.mjs --no-pull --skip-claude",
+    "status": "node scripts/manage.mjs status",
+    "install:all": "node scripts/manage.mjs install all",
+    "install:antigravity": "node scripts/manage.mjs install antigravity",
+    "install:codex": "node scripts/manage.mjs install codex",
+    "uninstall:all": "node scripts/manage.mjs uninstall all",
+    "uninstall:antigravity": "node scripts/manage.mjs uninstall antigravity",
+    "uninstall:codex": "node scripts/manage.mjs uninstall codex",
+    "rollback:codex": "node scripts/manage.mjs rollback codex"
+  }
+}

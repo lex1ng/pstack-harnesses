@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify generated artifacts match pinned upstream commit
+        run: |
+          PINNED_SHA=$(node -p 'JSON.parse(require("fs").readFileSync("dist/build-manifest.json","utf8")).upstreamCommit')
+          PSTACK_UPSTREAM_REF="$PINNED_SHA" npm run check
+
+      - name: Validate manifests and sidecar invariants
+        run: |
+          node -e '
+            const fs = require("fs");
+            const mp = JSON.parse(fs.readFileSync(".agents/plugins/marketplace.json", "utf8"));
+            if (!mp.plugins?.length) throw new Error("Empty Codex marketplace");
+            const agy = JSON.parse(fs.readFileSync("dist/antigravity/pstack/plugin.json", "utf8"));
+            const codex = JSON.parse(fs.readFileSync("dist/codex/plugins/pstack/.codex-plugin/plugin.json", "utf8"));
+            if (agy.version !== codex.version) throw new Error(`Version mismatch: ${agy.version} vs ${codex.version}`);
+            if (codex.hooks) throw new Error("Codex plugin must remain hook-free (sidecar guarantee)");
+            if (fs.existsSync("dist/antigravity/pstack/hooks.json")) throw new Error("Antigravity plugin must remain hook-free");
+            if (fs.existsSync("dist/antigravity/pstack/rules")) throw new Error("Antigravity plugin must remain rules-free");
+            console.log(`OK v${agy.version} — manifests valid and sidecar invariants hold.`);
+          '

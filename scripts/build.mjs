@@ -8,6 +8,9 @@ import { REPO_ROOT, resolveUpstreamRepo, syncManagedUpstream } from "./upstream.
 
 const ADAPTERS_DIR = join(REPO_ROOT, "adapters");
 const DIST_DIR = join(REPO_ROOT, "dist");
+const ROOT_MARKETPLACE_REL = ".agents/plugins/marketplace.json";
+const ROOT_MARKETPLACE_ABS = join(REPO_ROOT, ROOT_MARKETPLACE_REL);
+const CODEX_MARKETPLACE_NAME = "pstack-harnesses";
 
 function getArgValue(flag) {
   const idx = process.argv.indexOf(flag);
@@ -200,7 +203,7 @@ function patchPotetoAgent(text, targetId) {
   }
   if (targetId === "codex") {
     return text
-      .replace("~/.cursor/plugins/", "~/.codex/plugins/cache/pstack-official-local/pstack/")
+      .replace("~/.cursor/plugins/", `~/.codex/plugins/cache/${CODEX_MARKETPLACE_NAME}/pstack/`)
       .replace(".cursor-plugin/plugin.json", ".codex-plugin/plugin.json");
   }
   return text;
@@ -265,9 +268,9 @@ function buildCodexManifest() {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
-function buildCodexMarketplace() {
+function buildRootCodexMarketplace() {
   const marketplace = {
-    name: "pstack-official-local",
+    name: CODEX_MARKETPLACE_NAME,
     interface: {
       displayName: "pstack (Official Sync)",
     },
@@ -276,7 +279,7 @@ function buildCodexMarketplace() {
         name: "pstack",
         source: {
           source: "local",
-          path: "./plugins/pstack",
+          path: "./dist/codex/plugins/pstack",
         },
         policy: {
           installation: "AVAILABLE",
@@ -387,7 +390,7 @@ function renderTarget(target) {
   return files;
 }
 
-const rendered = new Map();
+const renderedDist = new Map();
 const targetDigests = {};
 
 for (const target of TARGETS) {
@@ -395,7 +398,7 @@ for (const target of TARGETS) {
   const hash = createHash("sha256");
   for (const relPath of [...files.keys()].sort()) {
     const entry = files.get(relPath);
-    rendered.set(`${target.outPrefix}/${relPath}`, entry);
+    renderedDist.set(`${target.outPrefix}/${relPath}`, entry);
     hash.update(relPath);
     hash.update("\0");
     hash.update(entry.bytes);
@@ -404,42 +407,49 @@ for (const target of TARGETS) {
   targetDigests[target.id] = hash.digest("hex");
 }
 
-rendered.set("codex/.agents/plugins/marketplace.json", textEntry(buildCodexMarketplace()));
+const rootMarketplaceEntry = textEntry(buildRootCodexMarketplace());
 
 const buildMeta = {
   upstreamVersion: upstreamPlugin.version,
   upstreamCommit: getUpstreamCommit(),
   skillCount: skills.length,
   wrappedSkillCount: [...classes.values()].filter(({ wrap }) => wrap).length,
+  codexMarketplaceName: CODEX_MARKETPLACE_NAME,
   digests: targetDigests,
 };
-rendered.set("build-manifest.json", textEntry(`${JSON.stringify(buildMeta, null, 2)}\n`));
+renderedDist.set("build-manifest.json", textEntry(`${JSON.stringify(buildMeta, null, 2)}\n`));
 
 if (process.argv.includes("--check")) {
   const onDisk = new Map(
     existsSync(DIST_DIR) ? walk(DIST_DIR).map((abs) => [relative(DIST_DIR, abs), readEntry(abs)]) : [],
   );
-  const drifted = [...new Set([...rendered.keys(), ...onDisk.keys()])].sort().filter((rel) => {
-    const want = rendered.get(rel);
+  const drifted = [...new Set([...renderedDist.keys(), ...onDisk.keys()])].sort().filter((rel) => {
+    const want = renderedDist.get(rel);
     const have = onDisk.get(rel);
     return !want || !have || !want.bytes.equals(have.bytes) || want.executable !== have.executable;
   });
+  const mpDrifted =
+    !existsSync(ROOT_MARKETPLACE_ABS) || !readFileSync(ROOT_MARKETPLACE_ABS).equals(rootMarketplaceEntry.bytes);
+  if (mpDrifted) drifted.push(`../${ROOT_MARKETPLACE_REL}`);
   if (drifted.length > 0) {
-    for (const p of drifted.slice(0, 20)) console.error(`DRIFT dist/${p}`);
-    console.error(`dist/ is out of date (${drifted.length} files differ). Run \`npm run build\`.`);
+    for (const p of drifted.slice(0, 20)) console.error(`DRIFT ${p.startsWith("../") ? p.slice(3) : `dist/${p}`}`);
+    console.error(`Generated artifacts are out of date (${drifted.length} files differ). Run \`npm run sync:repo\`.`);
     process.exit(1);
   }
-  console.log(`OK dist/ is up to date (pstack v${upstreamPlugin.version}, ${skills.length} skills).`);
+  console.log(`OK generated artifacts are up to date (pstack v${upstreamPlugin.version}, ${skills.length} skills).`);
 } else {
   rmSync(DIST_DIR, { recursive: true, force: true });
-  for (const [rel, { bytes, executable }] of rendered) {
+  for (const [rel, { bytes, executable }] of renderedDist) {
     const abs = join(DIST_DIR, rel);
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, bytes);
     chmodSync(abs, executable ? 0o755 : 0o644);
   }
+  mkdirSync(dirname(ROOT_MARKETPLACE_ABS), { recursive: true });
+  writeFileSync(ROOT_MARKETPLACE_ABS, rootMarketplaceEntry.bytes);
+  chmodSync(ROOT_MARKETPLACE_ABS, 0o644);
   console.log(
-    `Built Antigravity & Codex sidecar plugins from official pstack v${upstreamPlugin.version} ` +
+    `Built Antigravity & Codex sidecar plugins + root ${ROOT_MARKETPLACE_REL} from official pstack v${upstreamPlugin.version} ` +
       `(${skills.length} skills, ${buildMeta.wrappedSkillCount} wrapped with adapter links).`,
   );
 }

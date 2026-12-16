@@ -3,8 +3,9 @@
   "upstreamCommit": "65f7ce609b20660d4aee5dd5bd748df433459a0c",
   "skillCount": 60,
   "wrappedSkillCount": 23,
+  "codexMarketplaceName": "pstack-harnesses",
   "digests": {
     "antigravity": "73cc1025f8d3bff3c9e367e885c5ef329f3c8667da427dc31a3c75f3b09b4cec",
-    "codex": "d400ae5f12b9a19a35e8e972457ebc39a27cde077ecd0871b3f48d83d710a2fc"
+    "codex": "465463589ac65b160857cda5b0d84491a7982854de10a0ad70d4d1d787d088bc"
   }
 }

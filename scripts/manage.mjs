@@ -29,16 +29,16 @@ const AGY_GEMINI_MD = join(HOME, ".gemini", "GEMINI.md");
 const AGY_MODELS_FILE = join(HOME, ".gemini", "config", "pstack-models.md");
 
 const CODEX_HOME = process.env.CODEX_HOME ?? join(HOME, ".codex");
-const CODEX_MARKETPLACE_NAME = "pstack-official-local";
+const CODEX_MARKETPLACE_NAME = "pstack-harnesses";
 const CODEX_PLUGIN_SELECTOR = `pstack@${CODEX_MARKETPLACE_NAME}`;
-const CODEX_MARKETPLACE_SRC = join(DIST_DIR, "codex");
+const CODEX_MARKETPLACE_SRC = REPO_ROOT;
+const CODEX_ROOT_MARKETPLACE_FILE = join(REPO_ROOT, ".agents", "plugins", "marketplace.json");
 const CODEX_CONFIG = join(CODEX_HOME, "config.toml");
 const CODEX_AGENTS_MD = join(CODEX_HOME, "AGENTS.md");
 const CODEX_MODELS_MD = join(CODEX_HOME, "pstack-models.md");
 const CODEX_STATE_FILE = join(REPO_ROOT, "backups", ".codex-installed-state.json");
 
-const LEGACY_CODEX_MARKETPLACE = "pstack-claude";
-const LEGACY_CODEX_PLUGIN = "pstack@pstack-claude";
+const LEGACY_CODEX_MARKETPLACES = ["pstack-claude", "pstack-official-local"];
 
 function run(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { encoding: "utf8", stdio: opts.inherit ? "inherit" : "pipe", ...opts });
@@ -154,7 +154,7 @@ function renderCodexModelsFile() {
 
 function installAntigravity() {
   if (!existsSync(join(AGY_PLUGIN_SRC, "plugin.json"))) {
-    throw new Error(`Missing built Antigravity plugin at ${AGY_PLUGIN_SRC}. Run \`npm run build\` first.`);
+    throw new Error(`Missing built Antigravity plugin at ${AGY_PLUGIN_SRC}. Run \`npm run sync:repo\` first.`);
   }
   console.log("Validating Antigravity plugin with `agy plugin validate --strict`...");
   run("agy", ["plugin", "validate", AGY_PLUGIN_SRC, "--strict"], { inherit: true });
@@ -215,20 +215,26 @@ function codexHasConfigPlugin(selector) {
   return readFileSync(CODEX_CONFIG, "utf8").includes(`[plugins."${selector}"]`);
 }
 
+function codexHasConfigMarketplace(name) {
+  if (!existsSync(CODEX_CONFIG)) return false;
+  const content = readFileSync(CODEX_CONFIG, "utf8");
+  return content.includes(`[marketplaces.${name}]`) || content.includes(`[marketplaces."${name}"]`);
+}
+
 function installCodex({ migrateLegacy = false, force = false } = {}) {
   const manifest = readBuildManifest();
-  if (!manifest || !existsSync(join(CODEX_MARKETPLACE_SRC, ".agents", "plugins", "marketplace.json"))) {
-    throw new Error(`Missing built Codex marketplace at ${CODEX_MARKETPLACE_SRC}. Run \`npm run build\` first.`);
+  if (!manifest || !existsSync(CODEX_ROOT_MARKETPLACE_FILE)) {
+    throw new Error(`Missing built Codex marketplace at ${CODEX_ROOT_MARKETPLACE_FILE}. Run \`npm run sync:repo\` first.`);
   }
 
   const prevState = existsSync(CODEX_STATE_FILE) ? JSON.parse(readFileSync(CODEX_STATE_FILE, "utf8")) : null;
   const currentMpRoot = codexMarketplaceRoot(CODEX_MARKETPLACE_NAME);
   const marketplaceMatches = currentMpRoot === CODEX_MARKETPLACE_SRC;
   const alreadyInstalled = marketplaceMatches && codexHasConfigPlugin(CODEX_PLUGIN_SELECTOR);
-  const legacyPresent =
-    Boolean(codexMarketplaceRoot(LEGACY_CODEX_MARKETPLACE)) || codexHasConfigPlugin(LEGACY_CODEX_PLUGIN);
+  const oldOfficialLocalPresent =
+    codexHasConfigMarketplace("pstack-official-local") || codexHasConfigPlugin("pstack@pstack-official-local");
 
-  if (!force && !migrateLegacy && alreadyInstalled && prevState?.codexDigest === manifest.digests.codex) {
+  if (!force && !migrateLegacy && !oldOfficialLocalPresent && alreadyInstalled && prevState?.codexDigest === manifest.digests.codex) {
     console.log(`Codex plugin ${CODEX_PLUGIN_SELECTOR} is already up to date (v${manifest.upstreamVersion}).`);
     return;
   }
@@ -236,22 +242,26 @@ function installCodex({ migrateLegacy = false, force = false } = {}) {
   const backup = createCodexBackup(migrateLegacy ? "migrate-from-pstack-claude" : "install-or-refresh-official");
   console.log(`Created Codex backup snapshot: ${backup.dir}`);
 
+  // Retire temporary local marketplace name `pstack-official-local` cleanly if present
+  if (codexHasConfigPlugin("pstack@pstack-official-local")) {
+    run("codex", ["plugin", "remove", "pstack@pstack-official-local"], { inherit: true });
+  }
+  if (codexHasConfigMarketplace("pstack-official-local")) {
+    run("codex", ["plugin", "marketplace", "remove", "pstack-official-local"], { inherit: true });
+  }
+
   if (migrateLegacy) {
-    if (codexHasConfigPlugin(LEGACY_CODEX_PLUGIN)) {
-      console.log(`Removing legacy Codex plugin ${LEGACY_CODEX_PLUGIN}...`);
-      run("codex", ["plugin", "remove", LEGACY_CODEX_PLUGIN], { inherit: true });
+    if (codexHasConfigPlugin("pstack@pstack-claude")) {
+      run("codex", ["plugin", "remove", "pstack@pstack-claude"], { inherit: true });
     }
-    if (codexMarketplaceRoot(LEGACY_CODEX_MARKETPLACE)) {
-      console.log(`Removing legacy Codex marketplace ${LEGACY_CODEX_MARKETPLACE}...`);
-      run("codex", ["plugin", "marketplace", "remove", LEGACY_CODEX_MARKETPLACE], { inherit: true });
+    if (codexHasConfigMarketplace("pstack-claude")) {
+      run("codex", ["plugin", "marketplace", "remove", "pstack-claude"], { inherit: true });
     }
     if (existsSync(CODEX_AGENTS_MD)) {
       const agentsContent = readFileSync(CODEX_AGENTS_MD, "utf8");
       if (isLegacyPstackAgentsMd(agentsContent)) {
         writeFileSync(CODEX_AGENTS_MD, "", "utf8");
         console.log(`Cleaned legacy pstack-claude lines from ${CODEX_AGENTS_MD} (backup saved in ${backup.dir}).`);
-      } else if (agentsContent.trim().length > 0) {
-        console.log(`Left ${CODEX_AGENTS_MD} untouched (contains non-pstack user instructions).`);
       }
     }
     if (existsSync(CODEX_MODELS_MD)) {
@@ -261,13 +271,9 @@ function installCodex({ migrateLegacy = false, force = false } = {}) {
         console.log(`Updated ${CODEX_MODELS_MD} to official defaults: 3 format (backup saved in ${backup.dir}).`);
       }
     }
-  } else if (legacyPresent) {
-    console.log(
-      `Note: legacy ${LEGACY_CODEX_PLUGIN} is still installed. Pass --migrate-codex to back it up and replace it cleanly.`,
-    );
   }
 
-  // Ensure local marketplace points to the current repo's dist/codex
+  // Ensure marketplace `pstack-harnesses` points to repo root
   if (currentMpRoot && !marketplaceMatches) {
     if (codexHasConfigPlugin(CODEX_PLUGIN_SELECTOR)) {
       run("codex", ["plugin", "remove", CODEX_PLUGIN_SELECTOR], { inherit: true });
@@ -275,7 +281,7 @@ function installCodex({ migrateLegacy = false, force = false } = {}) {
     run("codex", ["plugin", "marketplace", "remove", CODEX_MARKETPLACE_NAME], { inherit: true });
   }
   if (!marketplaceMatches) {
-    console.log(`Registering Codex local marketplace ${CODEX_MARKETPLACE_NAME} -> ${CODEX_MARKETPLACE_SRC}`);
+    console.log(`Registering Codex marketplace ${CODEX_MARKETPLACE_NAME} -> ${CODEX_MARKETPLACE_SRC}`);
     run("codex", ["plugin", "marketplace", "add", CODEX_MARKETPLACE_SRC], { inherit: true });
   }
 
@@ -293,6 +299,7 @@ function installCodex({ migrateLegacy = false, force = false } = {}) {
         upstreamVersion: manifest.upstreamVersion,
         upstreamCommit: manifest.upstreamCommit,
         codexDigest: manifest.digests.codex,
+        marketplaceName: CODEX_MARKETPLACE_NAME,
         marketplaceRoot: CODEX_MARKETPLACE_SRC,
         installedAt: new Date().toISOString(),
         lastBackupId: backup.id,
@@ -310,11 +317,11 @@ function uninstallCodex() {
   if (codexHasConfigPlugin(CODEX_PLUGIN_SELECTOR)) {
     run("codex", ["plugin", "remove", CODEX_PLUGIN_SELECTOR], { inherit: true });
   }
-  if (codexMarketplaceRoot(CODEX_MARKETPLACE_NAME)) {
+  if (codexHasConfigMarketplace(CODEX_MARKETPLACE_NAME)) {
     run("codex", ["plugin", "marketplace", "remove", CODEX_MARKETPLACE_NAME], { inherit: true });
   }
   if (existsSync(CODEX_STATE_FILE)) rmSync(CODEX_STATE_FILE);
-  console.log(`Uninstalled Codex sidecar plugin (${CODEX_PLUGIN_SELECTOR}) and local marketplace.`);
+  console.log(`Uninstalled Codex sidecar plugin (${CODEX_PLUGIN_SELECTOR}) and marketplace.`);
 }
 
 function rollbackCodex(backupId) {
@@ -376,15 +383,17 @@ function showStatus() {
 
   console.log("=== Official Upstream (cursor/plugins) ===");
   console.log(`  Source:  ${upstreamSpec.managed ? `${UPSTREAM_REMOTE_URL} (sparse cache)` : upstreamSpec.dir}`);
-  console.log(`  Version: ${upstreamPkg?.version ?? manifest?.upstreamVersion ?? "not fetched yet"} (${gitSha.ok ? gitSha.out.trim() : manifest?.upstreamCommit?.slice(0, 8) ?? "unknown"})`);
+  console.log(
+    `  Version: ${upstreamPkg?.version ?? manifest?.upstreamVersion ?? "not fetched yet"} (${gitSha.ok ? gitSha.out.trim() : manifest?.upstreamCommit?.slice(0, 8) ?? "unknown"})`,
+  );
 
-  console.log("\n=== Local Build (dist/) ===");
+  console.log("\n=== Repo Artifacts (dist/ + .agents/plugins/marketplace.json) ===");
   if (manifest) {
     console.log(`  Repo:    ${REPO_ROOT}`);
     console.log(`  Version: ${manifest.upstreamVersion} (${manifest.upstreamCommit.slice(0, 8)})`);
     console.log(`  Skills:  ${manifest.skillCount} (${manifest.wrappedSkillCount} wrapped)`);
   } else {
-    console.log("  Not built yet. Run `npm run build`.");
+    console.log("  Not built yet. Run `npm run sync:repo`.");
   }
 
   console.log("\n=== Antigravity (Sidecar) ===");
@@ -401,10 +410,12 @@ function showStatus() {
 
   console.log("\n=== Codex (Sidecar) ===");
   const officialInstalled = codexHasConfigPlugin(CODEX_PLUGIN_SELECTOR);
-  const legacyInstalled = codexHasConfigPlugin(LEGACY_CODEX_PLUGIN);
+  const legacyPresent = LEGACY_CODEX_MARKETPLACES.filter(
+    (m) => codexHasConfigMarketplace(m) || codexHasConfigPlugin(`pstack@${m}`),
+  );
   const mpRoot = codexMarketplaceRoot(CODEX_MARKETPLACE_NAME);
   console.log(`  Official:  ${officialInstalled ? `${CODEX_PLUGIN_SELECTOR} (installed)` : "not installed"}`);
-  console.log(`  Legacy:    ${legacyInstalled ? `${LEGACY_CODEX_PLUGIN} (present)` : "absent (clean)"}`);
+  console.log(`  Legacy:    ${legacyPresent.length > 0 ? legacyPresent.join(", ") : "absent (clean)"}`);
   if (mpRoot) console.log(`  Market:    ${CODEX_MARKETPLACE_NAME} -> ${mpRoot}`);
   console.log(`  AGENTS.md: ${existsSync(CODEX_AGENTS_MD) ? `${statSync(CODEX_AGENTS_MD).size} bytes` : "absent"}`);
   console.log(`  Models:    ${existsSync(CODEX_MODELS_MD) ? CODEX_MODELS_MD : "(uses defaults until /setup-pstack)"}`);

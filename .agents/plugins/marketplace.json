@@ -1,5 +1,5 @@
 {
-  "name": "pstack-official-local",
+  "name": "pstack-harnesses",
   "interface": {
     "displayName": "pstack (Official Sync)"
   },
@@ -8,7 +8,7 @@
       "name": "pstack",
       "source": {
         "source": "local",
-        "path": "./plugins/pstack"
+        "path": "./dist/codex/plugins/pstack"
       },
       "policy": {
         "installation": "AVAILABLE",
